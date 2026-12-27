@@ -43,7 +43,7 @@
 
 本项目**只提供源码运行**，没有 exe 安装包，也不需要打包。
 
-1. **获取源码**：`git clone <仓库地址>`，或在 GitHub 仓库页面选择 Code → Download ZIP 后解压。
+1. **获取源码**：`git clone https://github.com/yzz820888-cyber/desktop-zones.git`，或在 GitHub 仓库页面选择 Code → Download ZIP 后解压。
 2. **安装依赖**：双击 `setup.bat`。脚本会创建 `.venv`，按 `requirements.txt` 从 PyPI 官方 HTTPS 源安装依赖，并验证能否导入。
 3. **环境自检**：双击 `自检.bat`。它会检查进程权限、读取当前桌面图标状态，试隐藏一次并立即还原，结果写入 `runtime/selfcheck.txt` 并弹窗。
    - 结论 ✔：继续下一步。
@@ -152,7 +152,8 @@ run_tests.bat
 
 - 当前版本：**1.1.10**（唯一来源：`zones/version.py` 的 `APP_VERSION`；`main.py --version` 打印同一版本号）。
 - 更新记录见 `CHANGELOG.md`。
-- **Release 入口（占位）**：发布到 GitHub 后，在此补充仓库地址与 Releases 页面链接。本项目只发布源码，发布页仅用于版本记录，不提供 exe 下载。
+- 仓库地址：https://github.com/yzz820888-cyber/desktop-zones
+- Releases 页面：https://github.com/yzz820888-cyber/desktop-zones/releases（本项目只发布源码，发布页仅用于版本记录，不提供 exe 下载）
 
 ## 许可证
 
