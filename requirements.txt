@@ -1,0 +1,5 @@
+# 分区桌面 运行依赖（与开发机验证环境一致：Python 3.11.9）
+# 仅使用 QtCore / QtGui / QtWidgets，故锁定 PySide6-Essentials，无需完整的 PySide6-Addons。
+PySide6-Essentials==6.12.0
+Pillow==13.0.0
+numpy==2.4.6
