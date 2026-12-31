@@ -68,7 +68,7 @@ jobs:
             $out = & python $t 2>&1 | Out-String
             $rc = $LASTEXITCODE
             Write-Host $out
-            if ($rc -ne 0 -or $out -match "FAIL") {
+            if ($rc -ne 0 -or $out -cmatch "FAIL") {
               $failed += "$t (rc=$rc)"
             }
           }

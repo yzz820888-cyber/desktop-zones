@@ -78,7 +78,9 @@ def main() -> int:
     old2 = touch(folder, "b.txt", mtime=time.time() - 3600)
     check("未播种时 seeded=False", not store.seeded)
     check("未播种时 is_new 一律 False", store.is_new(old1) is False)
-    check("seed 返回 True（真的写了盘）", store.seed([old1, old2]) is True)
+    # baseline 明确早于后面新建文件的时间，避免 Windows 上 time.time() 颗粒度
+    # 让 seed 和首次 is_new 落在同一 tick 里，把新文件误当老条目。
+    check("seed 返回 True（真的写了盘）", store.seed([old1, old2], now=time.time() - 5.0) is True)
     check("播种后 seeded=True", store.seeded)
     check("播种后旧条目不是新的", store.is_new(old1) is False and store.is_new(old2) is False)
     check("seen.json 已落盘", store_path.exists())

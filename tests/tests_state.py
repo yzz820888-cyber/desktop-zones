@@ -117,7 +117,11 @@ def main() -> int:
     span = QPoint(g.left() + 400, top_y)
     check("左上角分区的上沿中部不命中（只认左侧那条边）", not st0.win.in_trigger(span),
           f"pt={span.x()},{span.y()}")
-    left_edge = QPoint(g.left() + 2, g.top() + 300)
+    # 选在左侧条带自己的中间：CI 上桌面内容少、面板短，写死 300px 会超出带子。
+    left_band = next((b for b in st0.win.trigger_bands() if b.width() < b.height()), None)
+    if left_band is None:
+        left_band = st0.win.trigger_rect()
+    left_edge = left_band.center()
     check("左上角分区的左侧边缘命中", st0.win.in_trigger(left_edge),
           f"pt={left_edge.x()},{left_edge.y()}")
     pinned = next((s for s in z.states if s.win.cfg.id == "pinned"), None)
