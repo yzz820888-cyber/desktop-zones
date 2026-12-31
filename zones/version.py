@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-APP_VERSION = "1.1.10"
+APP_VERSION = "1.1.13"
 """语义化版本：主版本.次版本.修订号。
 
 - 修订号 +1：修 bug、调细节，配置格式不变；

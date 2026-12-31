@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  headless-tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      # 24 of the 32 tests do not need a real desktop (no Win32 shell state,
+      # no real screen capture). They run fine with Qt's offscreen platform.
+      # The remaining 8 (about's drag/opacity timing, editor, ghost, hover,
+      # m4, icons, perf, capture, ...) need a real Windows desktop session.
+      - name: Run headless-safe tests (Qt offscreen)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+          PYTHONUNBUFFERED: "1"
+        run: |
+          $tests = @(
+            "tests/tests_geom.py",
+            "tests/tests_liquid.py",
+            "tests/tests_motion.py",
+            "tests/tests_genie.py",
+            "tests/tests_version.py",
+            "tests/tests_settings.py",
+            "tests/tests_labels.py",
+            "tests/tests_flash.py",
+            "tests/tests_search.py",
+            "tests/tests_state.py",
+            "tests/tests_suspend.py",
+            "tests/tests_idle.py",
+            "tests/tests_liquid_live.py",
+            "tests/tests_liquid_look.py",
+            "tests/tests_pager.py",
+            "tests/tests_push.py",
+            "tests/tests_newdot.py",
+            "tests/tests_pinned.py",
+            "tests/tests_pinned_ui.py",
+            "tests/tests_dragpage.py",
+            "tests/tests_drop.py",
+            "tests/tests_panel.py",
+            "tests/tests_visual.py",
+            "tests/tests_safety.py"
+          )
+          $failed = @()
+          foreach ($t in $tests) {
+            Write-Host "=== $t"
+            $out = & python $t 2>&1 | Out-String
+            $rc = $LASTEXITCODE
+            Write-Host $out
+            if ($rc -ne 0 -or $out -match "FAIL") {
+              $failed += "$t (rc=$rc)"
+            }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "FAILED: $($failed -join ', ')"
+            exit 1
+          }
+          Write-Host "All $($tests.Count) headless tests passed."

@@ -120,17 +120,18 @@
 
 ## 测试
 
-仓库包含 32 个独立测试脚本（`tests_*.py`），覆盖面板渲染、悬停状态机、编辑器、搜索、置顶、分页与拖拽、动画、挂起与闲时回收、安全恢复、版本号与 README 约定等。
+测试脚本都在 `tests/` 目录下，共 32 个（`tests/tests_*.py`），覆盖面板渲染、悬停状态机、编辑器、搜索、置顶、分页与拖拽、动画、挂起与闲时回收、安全恢复、版本号与 README 约定等。
 
 ```bat
 run_tests.bat
 ```
 
-- 会依次运行根目录全部 `tests_*.py`，结果写入 `runtime/last_tests.txt`，并在末尾汇总 PASS / SKIP / FAIL。
+- 会依次运行 `tests/` 目录下全部 `tests_*.py`，结果写入 `runtime/last_tests.txt`，并在末尾汇总 PASS / SKIP / FAIL。
 - 判据：脚本退出码非 0，或输出中出现 `FAIL`，即记为失败；输出含 `SKIPPED` 且无失败记为跳过。
 - `tests_capture.py` 需要**未锁屏的交互式桌面**（依赖系统放大镜抓屏），在锁屏、休眠或远程/无交互会话中会按设计跳过，不算失败。
 - 个别计时类测试在机器高负载时可能偶发失败，重跑该脚本即可确认。
-- 本轮交付前实测（全新的 `.venv`，32 个脚本）：**32 PASS / 0 SKIP / 0 FAIL**，其中 `tests_capture.py` 在未锁屏的交互式桌面上实测通过（单次 700×400 抓取 8.4 ms）；`tests_perf.py` 空闲 8 秒实测 CPU 0.00%、内存 15.7 MB（判定上限 0.5% / 150 MB）。原始输出见本次运行的 `runtime/last_tests.txt`（该目录不提交到仓库）。
+- 开发机（Windows 10 22H2、Python 3.11.9）实测：全量 `run_tests.bat` **32 PASS / 0 SKIP / 0 FAIL**；`tests_capture.py` 在未锁屏的交互式桌面上通过（单次 700×400 抓取 8.4 ms）；`tests_perf.py` 空闲 8 秒实测 CPU 0.00%、内存 15.7 MB（判定上限 0.5% / 150 MB）。原始输出见 `runtime/last_tests.txt`（该目录不提交到仓库）。
+- 其中 24 个不依赖真实桌面的脚本由 GitHub Actions 在每次推送 / PR 时自动运行（`QT_QPA_PLATFORM=offscreen`，配置见 `.github/workflows/ci.yml`）。
 
 ## 已知限制
 
@@ -147,10 +148,11 @@ run_tests.bat
 
 - 托盘右键 →「关于」→「复制诊断信息」，把生成的文本连同问题描述发给我们；诊断信息包含版本、系统、Qt 版本、配置路径、分区摘要与可用热键。
 - 邮箱：`yzz820888@gmail.com` / `J1Yan2e@163.com`（在「关于」页点击其中一行即可只复制该地址）。
+- 仓库地址：https://github.com/yzz820888-cyber/desktop-zones （「关于」页也有一行「仓库地址」，点一下复制链接）
 
 ## 版本与发布
 
-- 当前版本：**1.1.10**（唯一来源：`zones/version.py` 的 `APP_VERSION`；`main.py --version` 打印同一版本号）。
+- 当前版本：**1.1.13**（唯一来源：`zones/version.py` 的 `APP_VERSION`；`main.py --version` 打印同一版本号）。
 - 更新记录见 `CHANGELOG.md`。
 - 仓库地址：https://github.com/yzz820888-cyber/desktop-zones
 - Releases 页面：https://github.com/yzz820888-cyber/desktop-zones/releases（本项目只发布源码，发布页仅用于版本记录，不提供 exe 下载）

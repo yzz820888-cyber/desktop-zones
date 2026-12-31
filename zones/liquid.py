@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -422,17 +423,24 @@ def _bilinear(channel: np.ndarray, cx: np.ndarray, cy: np.ndarray) -> np.ndarray
 
 # ------------------------------------------------------------------ 渲染
 _KERNEL_CACHE: dict[tuple, GlassKernel] = {}
+# 设置面板拖动预览在后台线程里烘玻璃（1.1.12），主线程 1Hz 刷新也会查/清
+# 同一个内核缓存，所以这里用锁保护一下字典操作；内核本身构建放锁外（约 30ms），
+# 免得后台预览一建内核就把主线程卡住。
+_KERNEL_LOCK = threading.Lock()
 
 
 def kernel_for(size: QSize, style: LiquidStyle, dpr: float) -> GlassKernel:
     key = (size.width(), size.height(), round(dpr, 3), style)
-    k = _KERNEL_CACHE.get(key)
-    if k is None:
+    with _KERNEL_LOCK:
+        k = _KERNEL_CACHE.get(key)
+    if k is not None:
+        return k
+    built = GlassKernel(size, style, dpr)
+    with _KERNEL_LOCK:
         if len(_KERNEL_CACHE) > 8:
             _KERNEL_CACHE.clear()
-        k = GlassKernel(size, style, dpr)
-        _KERNEL_CACHE[key] = k
-    return k
+        _KERNEL_CACHE[key] = built
+    return built
 
 
 def drop_kernel(size: QSize, style: LiquidStyle, dpr: float) -> None:
@@ -441,7 +449,8 @@ def drop_kernel(size: QSize, style: LiquidStyle, dpr: float) -> None:
     入场用的"厚玻璃"内核只在显示动画那 0.3 秒里需要，动画结束后就该还回去：
     一块 692x392 的内核常驻约 3.9MB，四块面板各两份就是 16MB 级别的白占。
     """
-    _KERNEL_CACHE.pop((size.width(), size.height(), round(dpr, 3), style), None)
+    with _KERNEL_LOCK:
+        _KERNEL_CACHE.pop((size.width(), size.height(), round(dpr, 3), style), None)
 
 
 def render_liquid(backdrop: QImage, size: QSize, dark: bool,

@@ -14,14 +14,16 @@
 
 from __future__ import annotations
 
+import threading
+
 from PySide6.QtCore import (QEasingCurve, QPointF, Property, QPropertyAnimation,
-                            QRect, QRectF, Qt, QTimer, Signal)
+                            QRect, QRectF, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import (QColor, QFont, QGuiApplication, QImage, QPainter,
                            QPen)
 from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QPushButton,
                                QVBoxLayout, QWidget)
 
-from .glass import squircle_path
+from .glass import make_shadow, squircle_path
 from .liquid import (PRESETS, LiquidStyle, style_from_config, style_to_config)
 from .panel import (SHADOW_PAD, cached_shadow, grab_backdrop,
                     register_exclusion, unregister_exclusion, _live_windows)
@@ -313,6 +315,8 @@ class SettingsPanel(QWidget):
     material_changed = Signal(dict)
     theme_changed = Signal(str)
     closed = Signal()
+    # 后台线程烘完一帧预览后在主线程换图：(seq, glass, shadow_or_None, shadow_radius)
+    _preview_ready = Signal(int, object, object, int)
 
     def __init__(self, cfg, windows=None, parent=None):
         super().__init__(parent)
@@ -335,6 +339,13 @@ class SettingsPanel(QWidget):
         self._live_thumb: bytes | None = None
         self._dirty = False
         self._styled = False
+        # 1.1.12 拖动预览：后台线程全分辨率重烘，主线程只收结果换图。
+        # _pv_seq 在提交/换肤/同步/关闭时 +1，后台迟到的结果直接丢弃。
+        self._pv_seq = 0
+        self._pv_busy = False
+        self._pv_pending = None
+        self._shadow_radius = -1
+        self._preview_ready.connect(self._on_preview_ready)
         # 滑块换算表：{key: (最小值, 每格步长, 显示格式)}。放在实例上而不是
         # 类属性上，避免同一进程里开第二个面板时互相污染。
         self._spec: dict[str, tuple[float, float, str]] = {}
@@ -541,6 +552,7 @@ class SettingsPanel(QWidget):
 
     def _set_material(self, data: dict) -> None:
         """离散操作（点预设、恢复默认）：直接生效并立刻提交。"""
+        self._cancel_preview()
         self._material = style_to_config(style_from_config(data))
         self._preview_over.clear()
         self._sync_sliders()
@@ -559,14 +571,87 @@ class SettingsPanel(QWidget):
         self._sync_preset_buttons()
 
     def _preview(self) -> None:
-        """拖动中的廉价重绘：只重烘自己这一片，不发信号、不落盘、不重判主题。
+        """拖动中的实时预览（90ms 节流）：后台线程按全分辨率重烘自己这一片。
 
-        再叠一层降分辨率：玻璃按一半的像素密度烘，再由 QPainter 放大回原尺寸。
-        液态玻璃的成本几乎全在像素数上（折射采样 + 高斯模糊），一半就是约 4 倍
-        便宜；而拖滑块时眼睛盯着的是"厚度感变没变"，不是边缘的亚像素锐度。
-        松手后 `_commit()` 会按全分辨率重烘一次，最终质量不打折。
+        以前这里用 scale=0.5 半分辨率烘，拖动时整块卡片发糊（1.1.10–1.1.11
+        还因为 Qt 不认 <1 的 DPR，卡片缩到左上角四分之一）。现在改成全分辨率
+        后台渲染，主线程只收结果换图：不糊、不卡、不发信号、不落盘。
         """
-        self._rebuild(force_theme=False, scale=0.5)
+        if not self.isVisible() or self._glass is None or not self._preview_over:
+            return
+        self._request_preview()
+
+    def _request_preview(self) -> None:
+        """攒一个预览任务：后台线程同一时间只跑一个，多的只留最新一个。"""
+        style = self._style()
+        pad = int(round(style.pad))
+        want = QSize(PANEL_W + 2 * pad, PANEL_H + 2 * pad)
+        if self._backdrop is None or self._backdrop.size() != want:
+            # 拖「厚度」时 pad 会变，旧背景的取景框对不上新玻璃，要重抓。
+            self._refetch_backdrop()
+        backdrop = self._backdrop
+        if backdrop is None:
+            return
+        theme = getattr(self.cfg, "theme", "auto")
+        from . import theme as theme_mod
+        dark = theme_mod.resolve_theme(theme, force=False)
+        dpr = self.devicePixelRatioF() or 1.0
+        self._pv_seq += 1
+        job = (self._pv_seq, backdrop, style, dark, dpr)
+        if self._pv_busy:
+            self._pv_pending = job
+            return
+        self._start_preview_job(job)
+
+    def _start_preview_job(self, job) -> None:
+        seq, backdrop, style, dark, dpr = job
+        self._pv_busy = True
+        size = self._panel_rect().size()
+        radius = int(round(style.radius))
+        need_shadow = radius != self._shadow_radius
+        threading.Thread(
+            target=self._pv_work,
+            args=(seq, backdrop, size, dark, style, dpr, radius, need_shadow),
+            daemon=True,
+            name="settings-preview",
+        ).start()
+
+    def _pv_work(self, seq, backdrop, size, dark, style, dpr, radius, need_shadow) -> None:
+        """后台线程：只做纯计算，算完用信号把图交回主线程。"""
+        glass = None
+        shadow = None
+        try:
+            from .liquid import render_liquid
+            glass = render_liquid(backdrop, size, dark, style, dpr)
+            if need_shadow:
+                shadow = make_shadow(size, radius, dpr=dpr, spread=SHADOW_PAD)
+        except Exception:
+            glass = None
+            shadow = None
+        try:
+            self._preview_ready.emit(seq, glass, shadow, radius)
+        except RuntimeError:
+            pass
+
+    def _on_preview_ready(self, seq: int, glass, shadow, radius: int) -> None:
+        self._pv_busy = False
+        if (seq == self._pv_seq and glass is not None
+                and self.isVisible() and self._preview_over):
+            self._glass = glass
+            if shadow is not None:
+                self._shadow = shadow
+                self._shadow_radius = radius
+            self.update()
+        if self._pv_pending is not None:
+            job = self._pv_pending
+            self._pv_pending = None
+            if job[0] == self._pv_seq:
+                self._start_preview_job(job)
+
+    def _cancel_preview(self) -> None:
+        """作废所有在途预览结果（提交/预设/同步/关闭时用）。"""
+        self._pv_seq += 1
+        self._pv_pending = None
 
     def _commit(self) -> None:
         """松手吸附后真正生效：通知外面改分区 + 写盘，然后补一次全质量重烘。
@@ -574,6 +659,7 @@ class SettingsPanel(QWidget):
         force_theme=True 只在这里用：拖动过程中反复全屏采样（每次 25-47ms）
         纯属浪费，松手时判一次就够了。
         """
+        self._cancel_preview()
         self._dirty = False
         self.material_changed.emit(dict(self._material))
         # 拖动期间为了不卡，背景是按旧 pad 抓的（厚度变了，需要的外扩边也变）。
@@ -596,6 +682,7 @@ class SettingsPanel(QWidget):
         避免一次托盘点击把同一片玻璃烘两遍。
         """
         self.cfg = cfg
+        self._cancel_preview()
         self._material = style_to_config(style_from_config(getattr(cfg, "material", None)))
         self._sync_sliders()
         theme = getattr(cfg, "theme", "auto")
@@ -633,12 +720,15 @@ class SettingsPanel(QWidget):
         self._live_thumb = None
 
     def _rebuild(self, force_theme: bool = True, scale: float = 1.0) -> None:
-        if self._backdrop is None:
+        style = self._style()
+        pad = int(round(style.pad))
+        want = QSize(PANEL_W + 2 * pad, PANEL_H + 2 * pad)
+        if self._backdrop is None or self._backdrop.size() != want:
+            # 厚度变了 pad 就变（外扩边不同），旧背景取景框对不上新玻璃。
             self._refetch_backdrop()
         backdrop = self._backdrop
         if backdrop is None:
             return
-        style = self._style()
         theme = getattr(self.cfg, "theme", "auto")
         from . import theme as theme_mod
         dark = theme_mod.resolve_theme(theme, force=force_theme)
@@ -647,7 +737,8 @@ class SettingsPanel(QWidget):
         size = self._panel_rect().size()
         dpr = (self.devicePixelRatioF() or 1.0) * max(0.3, min(1.0, scale))
         self._glass = self._render(backdrop, size, dark, style, dpr)
-        self._shadow = cached_shadow(size, int(round(style.radius)), dpr)
+        self._shadow_radius = int(round(style.radius))
+        self._shadow = cached_shadow(size, self._shadow_radius, dpr)
         # 换肤要重设整棵控件树的样式表（8-12ms，还会触发一次 repolish）。
         # 拖动滑块只改玻璃参数，深浅没变时完全没必要付这笔钱。
         if changed_theme or getattr(self, "_styled", False) is False:
@@ -692,9 +783,12 @@ class SettingsPanel(QWidget):
         chip_hover = "rgba(255,255,255,0.16)" if dark else "rgba(0,0,0,0.09)"
         border = "rgba(255,255,255,0.16)" if dark else "rgba(60,60,66,0.14)"
         accent = "rgba(255,255,255,0.26)" if dark else "rgba(0,0,0,0.16)"
-        track = "rgba(255,255,255,0.16)" if dark else "rgba(0,0,0,0.12)"
-        fill = "rgba(255,255,255,0.72)" if dark else "rgba(20,20,24,0.62)"
-        handle = "#FFFFFF" if dark else "#2A2A2E"
+        # SmoothSlider 是 QPainter 画的自定义控件，不能用 QSS 的 rgba() 字符串：
+        # QColor("rgba(...)") 在 PySide6 里是无效颜色。直接给带 alpha 的 QColor。
+        track_q = QColor(255, 255, 255, 77) if dark else QColor(0, 0, 0, 46)
+        fill_q = QColor(255, 255, 255, 255)
+        handle_q = QColor(255, 255, 255) if dark else QColor(42, 42, 46)
+        focus_q = QColor(255, 255, 255, 66) if dark else QColor(0, 0, 0, 41)
 
         self.setStyleSheet(f"""
             QLabel {{ color: {fg}; font-family: "Microsoft YaHei UI"; font-size: 12px; }}
@@ -706,9 +800,9 @@ class SettingsPanel(QWidget):
             QPushButton:checked {{ background: {accent}; border-color: {border}; }}
         """)
         self.lbl_contrast.setStyleSheet(f"color: {dim}; font-size: 9pt;")
-        for s in getattr(self, "sliders", {}).values():
-            if isinstance(s, SmoothSlider):
-                s.set_colors(track, fill, handle, accent)
+        for slider in getattr(self, "sliders", {}).values():
+            if isinstance(slider, SmoothSlider):
+                slider.set_colors(track_q, fill_q, handle_q, focus_q)
 
     def _update_contrast(self) -> None:
         """实时算深/浅两套文字对比度。
@@ -762,10 +856,11 @@ class SettingsPanel(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         panel = QRectF(self._panel_rect())
         if self._shadow is not None:
-            # 投影图比面板四周各大 SHADOW_PAD，和分区窗口里的画法一致
-            p.drawImage(QPointF(panel.x() - SHADOW_PAD, panel.y() - SHADOW_PAD),
-                        self._shadow)
-        p.drawImage(panel.topLeft(), self._glass)
+            # 按目标矩形画，别用 QPointF：QImage 的 DPR < 1 时 QPainter 不会
+            # 自动放大，直接按物理像素贴左上角会缩成四分之一（1.1.10–1.1.11
+            # 拖滑块的半分辨率预览就踩了这个坑）。
+            p.drawImage(QRectF(0, 0, self.width(), self.height()), self._shadow)
+        p.drawImage(panel, self._glass)
         p.end()
 
     # ------------------------------------------------------------------ 事件
@@ -791,8 +886,10 @@ class SettingsPanel(QWidget):
         self._shadow = None
         self._backdrop = None
         self._live_thumb = None
+        self._shadow_radius = -1
 
     def closeEvent(self, ev) -> None:
+        self._cancel_preview()
         self._live.stop()
         self._apply_timer.stop()
         self.flush()

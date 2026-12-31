@@ -1,6 +1,6 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem Run every tests_*.py and print one summary line per file.
+rem Run every tests\*.py and print one summary line per file.
 rem ASCII only on purpose: a stray Chinese byte in a .bat turns into mojibake
 rem (or a bogus command) on the wrong console code page.
 rem ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ rem reset by something else; PYTHONUNBUFFERED so a hanging test shows progress.
 set PYTHONIOENCODING=utf-8
 set PYTHONUNBUFFERED=1
 
-for %%F in (tests_*.py) do (
+for %%F in (tests\*.py) do (
   set /a COUNT+=1
   echo.
   echo === %%F

@@ -32,7 +32,7 @@ from .panel import (SHADOW_PAD, _live_windows, cached_shadow, grab_backdrop,
 from .version import APP_ID, APP_NAME, APP_VERSION
 
 PANEL_W = 384
-PANEL_H = 476
+PANEL_H = 514
 LOGO = 92
 FLASH_MS = 1400
 # 打开 / 关闭的淡入淡出时长（ms）。Windows 的窗口动效是快进慢出的一小段淡变，
@@ -41,6 +41,8 @@ OPEN_MS = 180
 CLOSE_MS = 140
 # 联系作者的邮箱：左边只写一遍「联系作者」，两行邮箱各自左对齐、各点各复制。
 CONTACT_EMAILS = ("yzz820888@gmail.com", "J1Yan2e@163.com")
+# 源码仓库地址：关于面板里显示一行，点一下复制链接。
+REPO_URL = "https://github.com/yzz820888-cyber/desktop-zones"
 
 # 「关于」自己的磨砂下限（σ，CSS px）。用户的 material.blur 是给四个分区调的
 # （很多人的档位是 0 = 完全通透）——分区里是大图标，透一点没事；这张卡全是
@@ -140,6 +142,7 @@ def diagnostics_text(cfg, hotkeys: dict | None = None) -> str:
         "运行方式: 源码运行（python）",
         f"程序位置: {program_location()}",
         f"配置文件: {CONFIG_PATH}",
+        f"仓库地址: {REPO_URL}",
     ]
 
     def _os() -> str:
@@ -390,7 +393,8 @@ class AboutCard(QWidget):
         self.row_place = _Row("程序位置", program_location(), "点一下复制路径")
         from .config import CONFIG_PATH
         self.row_config = _Row("配置文件", str(CONFIG_PATH), "点一下复制路径")
-        for w in (self.row_mode, self.row_place, self.row_config):
+        self.row_repo = _Row("仓库地址", REPO_URL, "点一下复制链接")
+        for w in (self.row_mode, self.row_place, self.row_config, self.row_repo):
             lay.addWidget(w)
             lay.addSpacing(10)
 
@@ -706,5 +710,5 @@ class AboutCard(QWidget):
         super().keyPressEvent(ev)
 
 
-__all__ = ["AboutCard", "PANEL_H", "PANEL_W", "diagnostics_text", "logo_pixmap",
-           "program_location"]
+__all__ = ["AboutCard", "PANEL_H", "PANEL_W", "REPO_URL", "diagnostics_text",
+           "logo_pixmap", "program_location"]
